@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 /// Default Values:
 /// - activityType: [ActivityType.AUTOMOTIVE]
 /// - distanceFilterMeters: null
+/// - trackingInterval: null
 @immutable
 class IOSConfig {
   /// The type of activity, default to [ActivityType.AUTOMOTIVE]
@@ -18,10 +19,19 @@ class IOSConfig {
   /// Defaults to no filter (null)
   final int? distanceFilterMeters;
 
+  /// iOS has no time interval of its own, so a phone that does not move gets
+  /// no fix through [distanceFilterMeters]. When this is set, a fix is sent
+  /// once this long has passed since the last one sent, moving or not, and
+  /// also as soon as the phone has moved [distanceFilterMeters] (when above
+  /// 0). The phone receives every fix and drops the ones in between.
+  /// Defaults to null: only [distanceFilterMeters] decides, as before.
+  final Duration? trackingInterval;
+
   const IOSConfig({
     this.activityType = ActivityType.AUTOMOTIVE,
     this.distanceFilterMeters,
     this.restartAfterKill = false,
+    this.trackingInterval,
   });
 }
 

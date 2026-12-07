@@ -7,5 +7,6 @@ void main() {
     expect(config.activityType, ActivityType.AUTOMOTIVE);
     expect(config.distanceFilterMeters, null);
     expect(config.restartAfterKill, false);
+    expect(config.trackingInterval, null);
   });
 }

@@ -1,4 +1,5 @@
 import 'package:background_location_tracker/background_location_tracker.dart';
+import 'package:background_location_tracker/src/model/location_resume_reason.dart';
 import 'package:background_location_tracker/src/util/logger.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -9,21 +10,46 @@ class BackgroundChannel {
   static const _backgroundChannel = MethodChannel(_BACKGROUND_CHANNEL_NAME);
 
   static void handleBackgroundUpdated(LocationUpdateCallback callback,
-      {bool enableLogging = false}) {
+      {bool enableLogging = false,
+      LocationPauseHeartbeatCallback? onHeartbeat,
+      LocationResumedCallback? onResumed}) {
     WidgetsFlutterBinding.ensureInitialized();
     _backgroundChannel
-      ..setMethodCallHandler((call) async {
-        switch (call.method) {
-          case 'onLocationUpdate':
-            return handleLocationUpdate(call, callback,
-                enableLogging: enableLogging);
-          default:
-            return false;
-        }
-      })
+      ..setMethodCallHandler((call) => handleMethodCall(
+            call,
+            callback,
+            enableLogging: enableLogging,
+            onHeartbeat: onHeartbeat,
+            onResumed: onResumed,
+          ))
       ..invokeMethod<void>(
         'initialized',
       );
+  }
+
+  /// What the native side calls on the background channel: a fix, and
+  /// while location sharing is paused the heartbeat and a resume the
+  /// tracker did on its own
+  static Future<bool> handleMethodCall(
+      MethodCall call, LocationUpdateCallback callback,
+      {bool enableLogging = false,
+      LocationPauseHeartbeatCallback? onHeartbeat,
+      LocationResumedCallback? onResumed}) async {
+    switch (call.method) {
+      case 'onLocationUpdate':
+        return handleLocationUpdate(call, callback,
+            enableLogging: enableLogging);
+      case 'onHeartbeat':
+        await onHeartbeat?.call();
+        return true;
+      case 'onResumed':
+        final arguments = call.arguments;
+        await onResumed?.call(locationResumeReasonFromNative(
+            arguments is Map ? arguments['reason'] : null));
+        return true;
+      default:
+        return false;
+    }
   }
 
   static Future<bool> handleLocationUpdate(
