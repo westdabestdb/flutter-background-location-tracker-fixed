@@ -4,6 +4,9 @@
 - `PausedNotificationConfig`: the paused notification's texts, passed at initialize.
 - iOS: `IOSConfig.trackingInterval` sends a fix once the interval has passed, moving or not, and as soon as the phone has moved `distanceFilterMeters`.
 - iOS: the podspec targets iOS 12: the pause uses CoreMotion and timer APIs from iOS 10 and 11.
+- Resume on movement: Android on getting into a vehicle only; iOS on two automotive, not stationary, high-confidence activities that started after the pause, or two coarse fixes more than 500 m from where it began (compared on the phone, never sent).
+- Android: `stopTracking()` reaches the service by an intent, bound or not, and removes its notification. The pause heartbeat fires in a window before the interval, backed by an allow-while-idle alarm.
+- iOS: an app start or a start-tracking call during a pause keeps the tracking flags, so a resume always starts tracking again.
 
 ## 1.6.2
 

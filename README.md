@@ -126,13 +126,17 @@ While paused nothing reaches the background callback except `onHeartbeat`, every
 sending a location. The tracker also resumes on its own and calls `onResumed` with the reason:
 
 - **Android:** the foreground service stays and its notification shows the paused texts with
-  one action that resumes. Activity recognition (in a vehicle, on a bicycle, running) resumes
-  too, when the app holds `ACTIVITY_RECOGNITION`. This plugin does not declare that
-  permission: add it to the app's manifest and ask for it.
-- **iOS:** a coarse location session (3 km, largest distance filter) keeps the app running
-  and its fixes are dropped. A local notification carries the action that resumes, and
-  CoreMotion (automotive) resumes when the app has Motion permission: add
-  `NSMotionUsageDescription` to the app's Info.plist and ask for it.
+  one action that resumes. Activity recognition resumes on getting into a vehicle (only that:
+  a run or a ride during a stop does not), when the app holds `ACTIVITY_RECOGNITION`. This
+  plugin does not declare that permission: add it to the app's manifest and ask for it. The
+  heartbeat comes from a window alarm (8-10 minutes for 10), backed by an allow-while-idle
+  alarm for Doze.
+- **iOS:** a coarse location session (3 km accuracy) keeps the app running. Its fixes never
+  reach the app: on the phone, two in a row more than 500 m from where the pause began (and
+  further than their own accuracy) resume. CoreMotion resumes too when the app has Motion
+  permission (add `NSMotionUsageDescription` to the app's Info.plist and ask for it): two
+  automotive, not stationary, high-confidence activities in a row that started after the
+  pause began. A local notification carries the action that resumes.
 
 `stopTracking()` ends a pause. The paused texts come from `pausedNotification` at initialize
 (the app's translations); without it the texts saved last, or the English defaults, stay.
@@ -162,6 +166,10 @@ await BackgroundLocationTrackerManager.pause();
 await BackgroundLocationTrackerManager.isPaused(); // true
 await BackgroundLocationTrackerManager.resume();
 ```
+
+The pure iOS rules (the sampling interval and both resume gates) have checks that run on
+macOS: `tool/ios_gates_check.sh`. The Android ones are JVM unit tests under
+`android/src/test`.
 
 ### iOS sampling interval
 
