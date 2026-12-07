@@ -68,11 +68,13 @@ final class LocationPause {
         clear()
         SampleGate.reset()
 
-        if SharedPrefsUtil.isTracking() {
-            LocationManager.reactivateForTracking()
-            SwiftBackgroundLocationTrackerPlugin.setLocationManagerDelegate()
-            LocationManager.startTrackingUpdates(LocationManager.shared())
-        }
+        // A pause only exists while tracking (stopping ends it), so tracking starts again
+        // whatever the flags say: an app start without its drive (offline) may have cleared them
+        SharedPrefsUtil.saveIsTracking(true)
+        SharedPrefsUtil.saveTrackingActive(true)
+        LocationManager.reactivateForTracking()
+        SwiftBackgroundLocationTrackerPlugin.setLocationManagerDelegate()
+        LocationManager.startTrackingUpdates(LocationManager.shared())
 
         if reason != REASON_APP {
             SwiftBackgroundLocationTrackerPlugin.sendEvent(method: "onResumed", arguments: ["reason": reason])

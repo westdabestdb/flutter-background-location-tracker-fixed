@@ -125,7 +125,13 @@ public class ForegroundChannel : NSObject {
         let savedHandle = SharedPrefsUtil.getCallbackHandle()
         CustomLogger.logCritical(message: "🚨 INITIALIZE: Saved callback handle verification: \(savedHandle ?? -1)")
         
-        SharedPrefsUtil.saveIsTracking(isTracking)
+        // A location pause is tracking: an app start must not mark it stopped (the resume when
+        // the app opens has to find it tracking)
+        if SharedPrefsUtil.isPaused() {
+            isTracking = true
+        } else {
+            SharedPrefsUtil.saveIsTracking(isTracking)
+        }
         
         // CRITICAL: Restore tracking active state from previous session
         isTrackingActive = SharedPrefsUtil.isTrackingActive()
@@ -156,9 +162,14 @@ public class ForegroundChannel : NSObject {
         let authStatus = CLLocationManager.authorizationStatus()
         CustomLogger.log(message: "Current authorization status: \(authStatus.rawValue)")
         
-        // Location sharing paused: tracking runs, the app resumes the pause itself
+        // Location sharing paused: tracking runs, the app resumes the pause itself. The flags
+        // say tracking, so that resume and the next app start find it so.
         if SharedPrefsUtil.isPaused() {
             CustomLogger.log(message: "Location sharing is paused, start tracking leaves it as it is")
+            isTracking = true
+            SharedPrefsUtil.saveIsTracking(true)
+            isTrackingActive = true
+            SharedPrefsUtil.saveTrackingActive(true)
             result(true)
             return
         }
