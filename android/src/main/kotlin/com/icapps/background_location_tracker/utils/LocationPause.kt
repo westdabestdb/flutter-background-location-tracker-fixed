@@ -36,6 +36,7 @@ internal object LocationPause {
     const val ACTION_RESUME = "$PACKAGE_NAME.action.RESUME"
     const val ACTION_HEARTBEAT = "$PACKAGE_NAME.action.HEARTBEAT"
     const val ACTION_MOTION = "$PACKAGE_NAME.action.MOTION"
+    const val ACTION_STOP = "$PACKAGE_NAME.action.STOP"
     const val EXTRA_REASON = "$PACKAGE_NAME.extra.RESUME_REASON"
 
     /** The app resumed (not reported back to it) */

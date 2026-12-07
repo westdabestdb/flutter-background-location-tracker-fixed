@@ -98,6 +98,12 @@ internal class LocationUpdatesService : Service() {
             LocationPause.ACTION_MOTION -> if (LocationPause.isMovingAgain(intent)) {
                 resumeLocationUpdates(LocationPause.REASON_MOTION)
             }
+            LocationPause.ACTION_STOP -> {
+                // The app stopped tracking (the drive ended): bound or not, the service goes
+                Logger.debug(TAG, "Stop requested by the app")
+                stopTracking()
+                return START_NOT_STICKY
+            }
         }
 
         // Service restarted by system or started explicitly
@@ -390,6 +396,9 @@ internal class LocationUpdatesService : Service() {
         
         // Update to Stopped state
         TrackingStateManager.setState(TrackingStateManager.TrackingState.Stopped, this)
+
+        // The notification goes now, also while a client is still bound
+        stopForegroundService()
         
         // Stop self
         stopSelf()

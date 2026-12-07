@@ -214,9 +214,17 @@ internal class MethodCallHelper(private val ctx: Context) :
 
         // A pause ends with the tracking, also when the service is not bound here
         LocationPause.clear(ctx)
+
+        // Saved before the service hears it: a service started only to take the stop must
+        // not resume tracking from the saved state on its way up
+        SharedPrefsUtil.saveIsTracking(ctx, false)
+        SharedPrefsUtil.saveTrackingActive(ctx, false)
         
-        // Stop tracking through service
-        serviceConnection.service?.stopTracking()
+        // Stop tracking through the service. An intent, as pause and resume: it reaches the
+        // service whether or not it is bound here (the binding is gone after the app closed).
+        if (!sendToService(ctx, LocationPause.serviceIntent(ctx, LocationPause.ACTION_STOP))) {
+            serviceConnection.service?.stopTracking()
+        }
         
         // Clean up Flutter background resources
         FlutterBackgroundManager.forceCleanup()
