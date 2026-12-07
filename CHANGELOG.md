@@ -1,3 +1,10 @@
+## Unreleased
+
+- Pause location sharing: `pause()`, `resume()` and `isPaused()`. While paused no fix reaches the app, `onHeartbeat` runs every heartbeat interval, and the tracker resumes on its own on movement (Android activity recognition, iOS CoreMotion) or from the notification's continue action, reported through `onResumed`. `stopTracking()` ends a pause.
+- `PausedNotificationConfig`: the paused notification's texts, passed at initialize.
+- iOS: `IOSConfig.trackingInterval` sends a fix once the interval has passed, moving or not, and as soon as the phone has moved `distanceFilterMeters`.
+- iOS: the podspec targets iOS 12: the pause uses CoreMotion and timer APIs from iOS 10 and 11.
+
 ## 1.6.2
 
 - iOS: start standard location updates again alongside significant-change monitoring, so `distanceFilter` is honoured instead of the ~5 minute significant-change cadence.

@@ -118,6 +118,58 @@ Future stopLocationTracking() async {
 
 ```
 
+## Pausing location sharing
+
+`pause()` stops location fixes while tracking keeps running; `resume()` starts them again.
+While paused nothing reaches the background callback except `onHeartbeat`, every
+`heartbeatInterval` (10 minutes by default), so the app can say it is still running without
+sending a location. The tracker also resumes on its own and calls `onResumed` with the reason:
+
+- **Android:** the foreground service stays and its notification shows the paused texts with
+  one action that resumes. Activity recognition (in a vehicle, on a bicycle, running) resumes
+  too, when the app holds `ACTIVITY_RECOGNITION`. This plugin does not declare that
+  permission: add it to the app's manifest and ask for it.
+- **iOS:** a coarse location session (3 km, largest distance filter) keeps the app running
+  and its fixes are dropped. A local notification carries the action that resumes, and
+  CoreMotion (automotive) resumes when the app has Motion permission: add
+  `NSMotionUsageDescription` to the app's Info.plist and ask for it.
+
+`stopTracking()` ends a pause. The paused texts come from `pausedNotification` at initialize
+(the app's translations); without it the texts saved last, or the English defaults, stay.
+
+```
+@pragma('vm:entry-point')
+void backgroundCallback() {
+  BackgroundLocationTrackerManager.handleBackgroundUpdated(
+    (data) async => Repo().update(data),
+    onHeartbeat: () async => Repo().stillRunning(),
+    onResumed: (reason) async => Repo().resumed(reason),
+  );
+}
+
+await BackgroundLocationTrackerManager.initialize(
+  backgroundCallback,
+  config: const BackgroundLocationTrackerConfig(
+    pausedNotification: PausedNotificationConfig(
+      title: 'Location sharing paused',
+      body: 'Open the app when you continue.',
+      continueActionText: 'Continue drive',
+    ),
+  ),
+);
+
+await BackgroundLocationTrackerManager.pause();
+await BackgroundLocationTrackerManager.isPaused(); // true
+await BackgroundLocationTrackerManager.resume();
+```
+
+### iOS sampling interval
+
+iOS has no time interval: a phone that does not move gets no fix through the distance filter.
+`IOSConfig(trackingInterval: Duration(minutes: 2))` sends a fix once that long has passed since
+the last one, moving or not, and also as soon as the phone has moved `distanceFilterMeters`
+(when above 0). The fixes in between are dropped on the phone.
+
 # FAQ:
 
 #### I get a Unhandled Exception: MissingPluginException(No implementation found for method .... on channel ...)
