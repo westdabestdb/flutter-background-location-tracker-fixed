@@ -19,10 +19,10 @@ import com.icapps.background_location_tracker.service.LocationUpdatesService
 /**
  * Location pause: location requests stop while the foreground service keeps running.
  *
- * While paused, an inexact alarm that may fire in Doze wakes the service every heartbeat
- * interval (the app sends a location-free "still running" signal), and the activity
- * recognition transition API wakes it when the phone is in a vehicle, on a bicycle or
- * running again, which resumes. Both reach the service as intents.
+ * While paused, an alarm wakes the service every heartbeat interval (the app sends a
+ * location-free "still running" signal), and the activity recognition transition API wakes
+ * it when the phone is in a vehicle again, which resumes. Both reach the service as intents.
+ * Only a vehicle resumes: a driver's run or ride during a stop must not share the location.
  *
  * Activity recognition needs ACTIVITY_RECOGNITION (Android 10+), which the app declares and
  * asks for; this library does not declare it. Without it only the notification action and
@@ -51,13 +51,27 @@ internal object LocationPause {
     private const val REQUEST_RESUME = 87_984_001
     private const val REQUEST_HEARTBEAT = 87_984_002
     private const val REQUEST_MOTION = 87_984_003
+    private const val REQUEST_HEARTBEAT_IDLE = 87_984_004
 
-    /** What makes the phone count as moving again */
-    private val RESUMING_ACTIVITIES = listOf(
-        DetectedActivity.IN_VEHICLE,
-        DetectedActivity.ON_BICYCLE,
-        DetectedActivity.RUNNING,
-    )
+    /** How much earlier than the interval the heartbeat window opens */
+    private const val HEARTBEAT_WINDOW = 2 * 60 * 1000L
+
+    /** What makes the phone count as moving again: in a vehicle, nothing else */
+    private val RESUMING_ACTIVITIES = listOf(DetectedActivity.IN_VEHICLE)
+
+    /** An activity transition that means the car moves again */
+    fun resumesOn(activityType: Int, transitionType: Int): Boolean =
+        transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER && activityType in RESUMING_ACTIVITIES
+
+    /**
+     * When the next heartbeat may fire, from now: (window start, window length). The window
+     * closes at the interval, so the server always hears within it. Android 12+ widens a short
+     * window to 10 minutes; that still stays inside the server's 25 minutes.
+     */
+    fun heartbeatWindow(intervalMs: Long): Pair<Long, Long> {
+        val length = minOf(HEARTBEAT_WINDOW, intervalMs / 2)
+        return (intervalMs - length) to length
+    }
 
     fun serviceIntent(ctx: Context, action: String): Intent =
         Intent(ctx, LocationUpdatesService::class.java).setAction(action)
@@ -68,22 +82,33 @@ internal object LocationPause {
         return PendingIntent.getService(ctx, REQUEST_RESUME, intent, immutableFlags())
     }
 
-    /** Wake the service for the next heartbeat; replaces one already set */
+    /**
+     * Wake the service for the next heartbeat; replaces the ones already set. A window alarm
+     * fires between 8 and 10 minutes (heartbeatWindow) while the phone is awake. Window alarms
+     * wait out Doze, which a parked phone soon enters, so an allow-while-idle alarm at the
+     * interval backs it up; the first to fire sends the heartbeat and sets both again.
+     */
     fun scheduleHeartbeat(ctx: Context) {
         val alarmManager = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val at = SystemClock.elapsedRealtime() + SharedPrefsUtil.pauseHeartbeatInterval(ctx)
-        val intent = heartbeatIntent(ctx)
+        val interval = SharedPrefsUtil.pauseHeartbeatInterval(ctx)
+        val now = SystemClock.elapsedRealtime()
+        val (windowStart, windowLength) = heartbeatWindow(interval)
+
+        alarmManager.setWindow(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP, now + windowStart, windowLength, heartbeatIntent(ctx, REQUEST_HEARTBEAT)
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, intent)
-        } else {
-            alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, intent)
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP, now + interval, heartbeatIntent(ctx, REQUEST_HEARTBEAT_IDLE)
+            )
         }
-        Logger.debug(TAG, "Heartbeat scheduled in ${SharedPrefsUtil.pauseHeartbeatInterval(ctx)} ms")
+        Logger.debug(TAG, "Heartbeat scheduled in ${windowStart}-${windowStart + windowLength} ms")
     }
 
     fun cancelHeartbeat(ctx: Context) {
         val alarmManager = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        alarmManager.cancel(heartbeatIntent(ctx))
+        alarmManager.cancel(heartbeatIntent(ctx, REQUEST_HEARTBEAT))
+        alarmManager.cancel(heartbeatIntent(ctx, REQUEST_HEARTBEAT_IDLE))
     }
 
     /** Listen for the phone moving again; nothing without the permission */
@@ -120,10 +145,7 @@ internal object LocationPause {
     fun isMovingAgain(intent: Intent): Boolean {
         if (!ActivityTransitionResult.hasResult(intent)) return false
         val result = ActivityTransitionResult.extractResult(intent) ?: return false
-        return result.transitionEvents.any {
-            it.transitionType == ActivityTransition.ACTIVITY_TRANSITION_ENTER &&
-                it.activityType in RESUMING_ACTIVITIES
-        }
+        return result.transitionEvents.any { resumesOn(it.activityType, it.transitionType) }
     }
 
     /** End the pause and everything it set up (resume, stop tracking) */
@@ -142,8 +164,8 @@ internal object LocationPause {
         return ContextCompat.checkSelfPermission(ctx, permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun heartbeatIntent(ctx: Context): PendingIntent =
-        PendingIntent.getService(ctx, REQUEST_HEARTBEAT, serviceIntent(ctx, ACTION_HEARTBEAT), immutableFlags())
+    private fun heartbeatIntent(ctx: Context, requestCode: Int): PendingIntent =
+        PendingIntent.getService(ctx, requestCode, serviceIntent(ctx, ACTION_HEARTBEAT), immutableFlags())
 
     /** Activity recognition fills in the result: the intent must be mutable (Android 12+) */
     private fun motionIntent(ctx: Context): PendingIntent {

@@ -27,7 +27,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 
 private const val WAKELOCK_TIMEOUT = 10 * 60 * 1000L // 10 minutes
-private const val HEARTBEAT_WAKELOCK_TIMEOUT = 60 * 1000L // 1 minute
+private const val HEARTBEAT_WAKELOCK_TIMEOUT = 3 * 60 * 1000L // 3 minutes: the app reads the drive, then sends
 
 /**
  * Service for location updates in foreground and background.
