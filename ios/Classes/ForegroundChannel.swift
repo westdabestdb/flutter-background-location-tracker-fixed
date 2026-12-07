@@ -14,6 +14,9 @@ fileprivate enum ForegroundMethods: String {
     case isTracking = "isTracking"
     case startTracking = "startTracking"
     case stopTracking = "stopTracking"
+    case pause = "pause"
+    case resume = "resume"
+    case isPaused = "isPaused"
 }
 
 public class ForegroundChannel : NSObject {
@@ -50,6 +53,12 @@ public class ForegroundChannel : NSObject {
             startTracking(result)
         case ForegroundMethods.stopTracking.rawValue:
             stopTracking(result)
+        case ForegroundMethods.pause.rawValue:
+            pause(call: call, result: result)
+        case ForegroundMethods.resume.rawValue:
+            result(LocationPause.resume(reason: LocationPause.REASON_APP))
+        case ForegroundMethods.isPaused.rawValue:
+            result(SharedPrefsUtil.isPaused())
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -100,6 +109,13 @@ public class ForegroundChannel : NSObject {
         
         SharedPrefsUtil.saveActivityType(activityType)
         SharedPrefsUtil.saveDistanceFilter(map?[distanceFilterKey] as? Double ?? kCLDistanceFilterNone)
+        let trackingIntervalMsec = map?["ios_tracking_interval_msec"] as? Double ?? 0
+        SharedPrefsUtil.saveTrackingInterval(trackingIntervalMsec / 1000)
+        SharedPrefsUtil.savePausedNotificationTexts(
+            title: map?["paused_notification_title"] as? String,
+            body: map?["paused_notification_body"] as? String,
+            continueAction: map?["paused_notification_continue_action"] as? String
+        )
         
         let callbackHandle = callbackDispatcherHandle as? Int64
         CustomLogger.logCritical(message: "🚨 INITIALIZE: Saving callback handle: \(callbackHandle ?? -1)")
@@ -140,6 +156,13 @@ public class ForegroundChannel : NSObject {
         let authStatus = CLLocationManager.authorizationStatus()
         CustomLogger.log(message: "Current authorization status: \(authStatus.rawValue)")
         
+        // Location sharing paused: tracking runs, the app resumes the pause itself
+        if SharedPrefsUtil.isPaused() {
+            CustomLogger.log(message: "Location sharing is paused, start tracking leaves it as it is")
+            result(true)
+            return
+        }
+
         // CRITICAL: Check if this is a restoration attempt after app restart
         let isRestorationAttempt = SharedPrefsUtil.isTracking() && LocationManager.needsRestoration()
         if isRestorationAttempt {
@@ -162,6 +185,10 @@ public class ForegroundChannel : NSObject {
         CustomLogger.logCritical(message: "=== STOP TRACKING STARTED ===")
         CustomLogger.logAlways(message: "Current location manager status: \(LocationManager.getCurrentStatus())")
         
+        // A pause ends with the tracking
+        LocationPause.clear()
+        SampleGate.reset()
+
         // CRITICAL: Clear delegate FIRST to prevent any new location callbacks
         locationManager.delegate = nil
         SwiftBackgroundLocationTrackerPlugin.clearLocationManagerDelegate()
@@ -204,6 +231,13 @@ public class ForegroundChannel : NSObject {
         result(true)
     }
     
+    /// Pause location sharing (see LocationPause)
+    private func pause(call: FlutterMethodCall, result: @escaping FlutterResult) {
+        let map = call.arguments as? [String: Any]
+        let heartbeatMsec = map?["heartbeat_interval_msec"] as? Double ?? 10 * 60 * 1000
+        result(LocationPause.pause(heartbeatInterval: heartbeatMsec / 1000))
+    }
+
     private func isTracking(_ result: @escaping FlutterResult) {
         SharedPrefsUtil.saveIsTracking(isTracking)
         result(isTracking)
@@ -308,6 +342,13 @@ public class ForegroundChannel : NSObject {
             return
         }
         
+        // A location pause is the app's to end (it resumes when it opens)
+        guard !SharedPrefsUtil.isPaused() else {
+            CustomLogger.log(message: "Location sharing is paused, not reactivating")
+            return
+        }
+        SampleGate.reset()
+
         // CRITICAL: Always reactivate to ensure proper tracking configuration
         LocationManager.reactivateForTracking()
         CustomLogger.log(message: "After reactivation: \(LocationManager.getCurrentStatus())")

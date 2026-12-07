@@ -14,7 +14,7 @@ class LocationManager {
         let manager = CLLocationManager()
         manager.activityType = SharedPrefsUtil.activityType()
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = SharedPrefsUtil.distanceFilter()
+        manager.distanceFilter = SharedPrefsUtil.locationManagerDistanceFilter()
         manager.pausesLocationUpdatesAutomatically = false
         if #available(iOS 11, *) {
             manager.showsBackgroundLocationIndicator = true
@@ -37,6 +37,20 @@ class LocationManager {
         manager.startMonitoringSignificantLocationChanges()
     }
     
+    // Location pause (see LocationPause): the coarsest session iOS offers, only so the app keeps
+    // running in the background. Its fixes are dropped in didUpdateLocations.
+    class func applyPausedConfiguration() {
+        let manager = sharedLocationManager
+        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
+        manager.distanceFilter = CLLocationDistanceMax
+        manager.pausesLocationUpdatesAutomatically = false
+        if #available(iOS 9.0, *) {
+            manager.allowsBackgroundLocationUpdates = true
+        }
+        manager.startUpdatingLocation()
+        CustomLogger.log(message: "Location manager paused: \(getCurrentStatus())")
+    }
+
     // Method to completely reset the location manager state
     class func reset() {
         let manager = sharedLocationManager
@@ -126,7 +140,7 @@ class LocationManager {
         // Restore the original tracking settings from SharedPrefs
         manager.activityType = SharedPrefsUtil.activityType()
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = SharedPrefsUtil.distanceFilter()
+        manager.distanceFilter = SharedPrefsUtil.locationManagerDistanceFilter()
         manager.pausesLocationUpdatesAutomatically = false
         
         // Enable background location updates for tracking
@@ -264,7 +278,7 @@ class LocationManager {
         // Restore the original tracking settings from SharedPrefs
         manager.activityType = SharedPrefsUtil.activityType()
         manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = SharedPrefsUtil.distanceFilter()
+        manager.distanceFilter = SharedPrefsUtil.locationManagerDistanceFilter()
         manager.pausesLocationUpdatesAutomatically = false
         
         // Enable background location updates for tracking

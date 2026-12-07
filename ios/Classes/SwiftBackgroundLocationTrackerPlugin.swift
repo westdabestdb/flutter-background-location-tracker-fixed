@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import CoreLocation
+import UserNotifications
 
 public class SwiftBackgroundLocationTrackerPlugin: FlutterPluginAppLifeCycleDelegate {
     
@@ -17,6 +18,9 @@ public class SwiftBackgroundLocationTrackerPlugin: FlutterPluginAppLifeCycleDele
     private static var initializedBackgroundCallbacks = false
     private static var initializedBackgroundCallbacksStarted = false
     private static var locationData: [String: Any]? = nil
+
+    // Location pause events sent before the background isolate was ready, in order
+    private static var pendingEvents: [(method: String, arguments: [String: Any])] = []
     
     // This will store the plugin that registered engines
     private static var pluginRegistrants: [(FlutterEngine) -> Void] = []
@@ -55,6 +59,11 @@ public class SwiftBackgroundLocationTrackerPlugin: FlutterPluginAppLifeCycleDele
         
         // CRITICAL: Clear location data cache
         locationData = nil
+        pendingEvents.removeAll()
+
+        // A pause ends with the tracking
+        LocationPause.clear()
+        SampleGate.reset()
         
         // CRITICAL: Reset initialization state to prevent background engine from restarting
         initializedBackgroundCallbacks = false
@@ -149,6 +158,12 @@ public class SwiftBackgroundLocationTrackerPlugin: FlutterPluginAppLifeCycleDele
         // Check if we should even attempt restoration
         guard SharedPrefsUtil.isTracking() else {
             CustomLogger.log(message: "No tracking state to restore")
+            return
+        }
+
+        // A location pause is meant: the coarse session is not a broken one
+        guard !SharedPrefsUtil.isPaused() else {
+            CustomLogger.log(message: "Location sharing is paused, nothing to restore")
             return
         }
         
@@ -273,6 +288,11 @@ extension SwiftBackgroundLocationTrackerPlugin: FlutterPlugin {
         } else {
             CustomLogger.log(message: "📍 Not restarting tracking - conditions not met")
         }
+
+        // Relaunched while location sharing was paused: stay paused
+        if SharedPrefsUtil.isTracking() {
+            LocationPause.restoreIfNeeded()
+        }
         
         CustomLogger.log(message: "=== PLUGIN REGISTRATION COMPLETED ===")
     }
@@ -342,6 +362,7 @@ extension SwiftBackgroundLocationTrackerPlugin: FlutterPlugin {
                     } else {
                         CustomLogger.log(message: "Initialized without cached value")
                     }
+                    flushPendingEvents()
                     result(true)
                 default:
                     CustomLogger.log(message: "Not implemented method -> \(call.method)")
@@ -377,6 +398,46 @@ extension SwiftBackgroundLocationTrackerPlugin: FlutterPlugin {
                 CustomLogger.logCritical(message: "🚨 Location update sent successfully: \(flutterResult.debugDescription)")
             }
         })
+    }
+}
+
+extension SwiftBackgroundLocationTrackerPlugin {
+    /// Send a location pause event to the background isolate: the heartbeat while paused
+    /// ("onHeartbeat"), or a resume the tracker did on its own ("onResumed" with the reason).
+    /// Queued until the background isolate is ready, which it is not after a relaunch while
+    /// paused: paused fixes are dropped, so nothing else starts it.
+    public static func sendEvent(method: String, arguments: [String: Any]) {
+        if initializedBackgroundCallbacks, flutterEngine != nil, let channel = backgroundMethodChannel {
+            channel.invokeMethod(method, arguments: arguments)
+            return
+        }
+
+        CustomLogger.log(message: "Background isolate not ready, queueing \(method)")
+        pendingEvents.append((method: method, arguments: arguments))
+        if !initializedBackgroundCallbacksStarted {
+            initializedBackgroundCallbacksStarted = true
+            _ = getFlutterEngine()
+        }
+    }
+
+    fileprivate static func flushPendingEvents() {
+        guard let channel = backgroundMethodChannel else { return }
+        let events = pendingEvents
+        pendingEvents.removeAll()
+        for event in events {
+            channel.invokeMethod(event.method, arguments: event.arguments)
+        }
+    }
+
+    /// The paused notification's continue action (see LocationPause). Every plugin instance
+    /// is an application delegate and gets each response; only the first handles it.
+    public override func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                                didReceive response: UNNotificationResponse,
+                                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        guard LocationPause.owns(response) else { return }
+        if LocationPause.handleOnce(response) {
+            completionHandler()
+        }
     }
 }
 
@@ -510,8 +571,9 @@ extension SwiftBackgroundLocationTrackerPlugin: CLLocationManagerDelegate {
     public func applicationWillEnterForeground(_ application: UIApplication) {
         CustomLogger.log(message: "=== APP WILL ENTER FOREGROUND ===")
         
-        // Additional check for app foreground transition
-        if SharedPrefsUtil.isTracking() {
+        // Additional check for app foreground transition. A location pause is left to the app,
+        // which resumes it when it opens.
+        if SharedPrefsUtil.isTracking() && !SharedPrefsUtil.isPaused() {
             CustomLogger.log(message: "App entering foreground with active tracking")
             
             // Verify tracking is properly configured
@@ -565,6 +627,12 @@ extension SwiftBackgroundLocationTrackerPlugin: CLLocationManagerDelegate {
             return
         }
         
+        // Location sharing paused: the coarse session's fixes never reach the app
+        if SharedPrefsUtil.isPaused() {
+            CustomLogger.log(message: "Location sharing is paused, dropping a fix")
+            return
+        }
+
         // Additional safety check: verify location manager is properly configured
         guard LocationManager.isConfiguredForTracking() else {
             CustomLogger.logCritical(message: "🚨 WARNING: Location manager not properly configured but receiving updates!")
@@ -574,6 +642,11 @@ extension SwiftBackgroundLocationTrackerPlugin: CLLocationManagerDelegate {
         
         guard let location = locations.last else {
             CustomLogger.log(message: "No location ...")
+            return
+        }
+
+        // With a tracking interval, only the fixes it picks (see SampleGate)
+        guard SampleGate.shouldSend(location) else {
             return
         }
         

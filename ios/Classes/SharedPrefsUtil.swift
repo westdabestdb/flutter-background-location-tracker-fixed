@@ -17,6 +17,12 @@ struct SharedPrefsUtil {
     private static let KEY_DISTANCE_FILTER = "background.location.tracker.manager.DISTANCE_FILTER"
     private static let KEY_ACTIVITY_TYPE = "background.location.tracker.manager.KEY_ACTIVITY_TYPE"
     private static let KEY_TRACKING_ACTIVE = "background.location.tracker.manager.TRACKING_ACTIVE"
+    private static let KEY_TRACKING_INTERVAL = "background.location.tracker.manager.TRACKING_INTERVAL"
+    private static let KEY_PAUSED = "background.location.tracker.manager.PAUSED"
+    private static let KEY_PAUSE_HEARTBEAT_INTERVAL = "background.location.tracker.manager.PAUSE_HEARTBEAT_INTERVAL"
+    private static let KEY_PAUSED_NOTIFICATION_TITLE = "background.location.tracker.manager.PAUSED_NOTIFICATION_TITLE"
+    private static let KEY_PAUSED_NOTIFICATION_BODY = "background.location.tracker.manager.PAUSED_NOTIFICATION_BODY"
+    private static let KEY_PAUSED_NOTIFICATION_ACTION = "background.location.tracker.manager.PAUSED_NOTIFICATION_ACTION"
     
     private static let userDefaults = UserDefaults.standard
     
@@ -90,6 +96,61 @@ struct SharedPrefsUtil {
         return getValue(for: SharedPrefsUtil.KEY_TRACKING_ACTIVE) ?? false
     }
     
+    // MARK: - Sampling interval (see SampleGate)
+
+    /// Seconds; 0 when there is none
+    static func saveTrackingInterval(_ interval: TimeInterval) {
+        store(interval, key: SharedPrefsUtil.KEY_TRACKING_INTERVAL)
+    }
+
+    static func trackingInterval() -> TimeInterval {
+        return getValue(for: SharedPrefsUtil.KEY_TRACKING_INTERVAL) ?? 0
+    }
+
+    /// The distance filter the location manager itself gets: none while a tracking interval
+    /// is set, so a phone that does not move still gets fixes for the interval to pick from
+    static func locationManagerDistanceFilter() -> CLLocationDistance {
+        return trackingInterval() > 0 ? kCLDistanceFilterNone : distanceFilter()
+    }
+
+    // MARK: - Location pause (see LocationPause)
+
+    static func savePaused(_ paused: Bool) {
+        store(paused, key: SharedPrefsUtil.KEY_PAUSED)
+    }
+
+    static func isPaused() -> Bool {
+        return getValue(for: SharedPrefsUtil.KEY_PAUSED) ?? false
+    }
+
+    /// Seconds
+    static func savePauseHeartbeatInterval(_ interval: TimeInterval) {
+        store(interval, key: SharedPrefsUtil.KEY_PAUSE_HEARTBEAT_INTERVAL)
+    }
+
+    static func pauseHeartbeatInterval() -> TimeInterval {
+        return getValue(for: SharedPrefsUtil.KEY_PAUSE_HEARTBEAT_INTERVAL) ?? 10 * 60
+    }
+
+    /// Only the texts given are saved: nil keeps the one saved before
+    static func savePausedNotificationTexts(title: String?, body: String?, continueAction: String?) {
+        if let title = title { store(title, key: SharedPrefsUtil.KEY_PAUSED_NOTIFICATION_TITLE) }
+        if let body = body { store(body, key: SharedPrefsUtil.KEY_PAUSED_NOTIFICATION_BODY) }
+        if let continueAction = continueAction { store(continueAction, key: SharedPrefsUtil.KEY_PAUSED_NOTIFICATION_ACTION) }
+    }
+
+    static func pausedNotificationTitle() -> String {
+        return getValue(for: SharedPrefsUtil.KEY_PAUSED_NOTIFICATION_TITLE) ?? "Location sharing paused"
+    }
+
+    static func pausedNotificationBody() -> String {
+        return getValue(for: SharedPrefsUtil.KEY_PAUSED_NOTIFICATION_BODY) ?? "Open the app when you continue."
+    }
+
+    static func pausedNotificationAction() -> String {
+        return getValue(for: SharedPrefsUtil.KEY_PAUSED_NOTIFICATION_ACTION) ?? "Continue drive"
+    }
+
     // MARK: - Helper methods
     
     private static func store<T>(_ value: T, key: String) {
