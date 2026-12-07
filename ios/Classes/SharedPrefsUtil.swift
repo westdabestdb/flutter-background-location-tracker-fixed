@@ -23,6 +23,9 @@ struct SharedPrefsUtil {
     private static let KEY_PAUSED_NOTIFICATION_TITLE = "background.location.tracker.manager.PAUSED_NOTIFICATION_TITLE"
     private static let KEY_PAUSED_NOTIFICATION_BODY = "background.location.tracker.manager.PAUSED_NOTIFICATION_BODY"
     private static let KEY_PAUSED_NOTIFICATION_ACTION = "background.location.tracker.manager.PAUSED_NOTIFICATION_ACTION"
+    private static let KEY_PAUSED_AT = "background.location.tracker.manager.PAUSED_AT"
+    private static let KEY_PAUSE_ORIGIN_LAT = "background.location.tracker.manager.PAUSE_ORIGIN_LAT"
+    private static let KEY_PAUSE_ORIGIN_LNG = "background.location.tracker.manager.PAUSE_ORIGIN_LNG"
     
     private static let userDefaults = UserDefaults.standard
     
@@ -121,6 +124,28 @@ struct SharedPrefsUtil {
 
     static func isPaused() -> Bool {
         return getValue(for: SharedPrefsUtil.KEY_PAUSED) ?? false
+    }
+
+    /// When the pause began
+    static func savePausedAt(_ date: Date?) {
+        store(date?.timeIntervalSince1970, key: SharedPrefsUtil.KEY_PAUSED_AT)
+    }
+
+    static func pausedAt() -> Date? {
+        guard let seconds: Double = getValue(for: SharedPrefsUtil.KEY_PAUSED_AT) else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    /// Where the pause began, kept on the phone only
+    static func savePauseOrigin(_ origin: CLLocation?) {
+        store(origin?.coordinate.latitude, key: SharedPrefsUtil.KEY_PAUSE_ORIGIN_LAT)
+        store(origin?.coordinate.longitude, key: SharedPrefsUtil.KEY_PAUSE_ORIGIN_LNG)
+    }
+
+    static func pauseOrigin() -> CLLocation? {
+        guard let lat: Double = getValue(for: SharedPrefsUtil.KEY_PAUSE_ORIGIN_LAT),
+              let lng: Double = getValue(for: SharedPrefsUtil.KEY_PAUSE_ORIGIN_LNG) else { return nil }
+        return CLLocation(latitude: lat, longitude: lng)
     }
 
     /// Seconds

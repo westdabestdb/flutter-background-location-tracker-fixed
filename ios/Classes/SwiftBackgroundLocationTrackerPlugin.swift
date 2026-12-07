@@ -627,9 +627,13 @@ extension SwiftBackgroundLocationTrackerPlugin: CLLocationManagerDelegate {
             return
         }
         
-        // Location sharing paused: the coarse session's fixes never reach the app
+        // Location sharing paused: the coarse session's fixes never reach the app. They are
+        // only compared on the phone with where the pause began (LocationPause).
         if SharedPrefsUtil.isPaused() {
             CustomLogger.log(message: "Location sharing is paused, dropping a fix")
+            if let fix = locations.last {
+                LocationPause.observePausedFix(fix)
+            }
             return
         }
 

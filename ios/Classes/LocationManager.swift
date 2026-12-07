@@ -37,12 +37,14 @@ class LocationManager {
         manager.startMonitoringSignificantLocationChanges()
     }
     
-    // Location pause (see LocationPause): the coarsest session iOS offers, only so the app keeps
-    // running in the background. Its fixes are dropped in didUpdateLocations.
+    // Location pause (see LocationPause): the coarsest session iOS offers, so the app keeps
+    // running in the background. Its fixes are compared with where the pause began on the
+    // phone (DistanceResumeGate) and dropped in didUpdateLocations; half the gate's radius
+    // as the distance filter lets two fixes come before the car is far.
     class func applyPausedConfiguration() {
         let manager = sharedLocationManager
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        manager.distanceFilter = CLLocationDistanceMax
+        manager.distanceFilter = DistanceResumeGate.radius / 2
         manager.pausesLocationUpdatesAutomatically = false
         if #available(iOS 9.0, *) {
             manager.allowsBackgroundLocationUpdates = true

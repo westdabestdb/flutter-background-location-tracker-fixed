@@ -13,11 +13,12 @@ import UserNotifications
 /// Location pause: no fix reaches the app until resume.
 ///
 /// iOS stops running an app in the background once it has no location session and does not
-/// wake it on motion, so the pause keeps the coarsest session open (3 km, largest distance
-/// filter) only to stay running, and drops its fixes. A timer calls the app every heartbeat
-/// interval so it can send a location-free "still running" signal. CoreMotion (automotive,
-/// high confidence) resumes when the app has Motion permission, and a local notification
-/// carries the continue action.
+/// wake it on motion, so the pause keeps the coarsest session open (3 km accuracy) to stay
+/// running. Its fixes never reach the app: they are only compared, on the phone, with where
+/// the pause began, and a fix well away means the car moves again (DistanceResumeGate). A
+/// timer calls the app every heartbeat interval so it can send a location-free "still
+/// running" signal. CoreMotion resumes too when the app has Motion permission
+/// (MotionResumeGate), and a local notification carries the continue action.
 ///
 /// Everything here is static or in UserDefaults: the plugin registers once per Flutter engine
 /// (the app's and the background one), and either may call it.
@@ -32,6 +33,11 @@ final class LocationPause {
 
     private static let motionManager = CMMotionActivityManager()
     private static var heartbeatTimer: Timer?
+    private static var motionGate = MotionResumeGate()
+    private static var distanceGate = DistanceResumeGate()
+
+    /// How recent the tracking's last fix must be to mark where the pause began
+    private static let originMaxAge: TimeInterval = 10 * 60
 
     /// The notification response handled last: each plugin instance gets it
     private static weak var handledResponse: UNNotificationResponse?
@@ -45,6 +51,8 @@ final class LocationPause {
 
         CustomLogger.log(message: "=== PAUSING LOCATION SHARING ===")
         SharedPrefsUtil.savePauseHeartbeatInterval(heartbeatInterval)
+        SharedPrefsUtil.savePausedAt(Date())
+        SharedPrefsUtil.savePauseOrigin(recentAccurate(LocationManager.shared().location))
         SharedPrefsUtil.savePaused(true)
         enterPausedMode()
         showNotification()
@@ -85,9 +93,30 @@ final class LocationPause {
     /// End the pause and what it set up (resume, stop tracking)
     static func clear() {
         SharedPrefsUtil.savePaused(false)
+        SharedPrefsUtil.savePausedAt(nil)
+        SharedPrefsUtil.savePauseOrigin(nil)
         stopHeartbeat()
         motionManager.stopActivityUpdates()
+        motionGate.reset()
+        distanceGate.reset()
         removeNotification()
+    }
+
+    /// A fix of the paused session: kept on the phone, never sent. Marks where the pause
+    /// began when the tracking had no recent fix, else may end the pause.
+    static func observePausedFix(_ fix: CLLocation) {
+        guard SharedPrefsUtil.isPaused() else { return }
+
+        guard let origin = SharedPrefsUtil.pauseOrigin() else {
+            if fix.horizontalAccuracy >= 0 && fix.horizontalAccuracy <= DistanceResumeGate.originAccuracy {
+                SharedPrefsUtil.savePauseOrigin(fix)
+            }
+            return
+        }
+
+        if distanceGate.observe(fix, origin: origin) {
+            resume(reason: REASON_MOTION)
+        }
     }
 
     /// Whether the notification response is the paused notification's
@@ -112,9 +141,20 @@ final class LocationPause {
     // MARK: - Private
 
     private static func enterPausedMode() {
+        motionGate.reset()
+        distanceGate.reset()
         LocationManager.applyPausedConfiguration()
         startHeartbeat()
         startMotionUpdates()
+    }
+
+    /// The tracking's last fix, when it is recent and accurate enough to mark the stop
+    private static func recentAccurate(_ location: CLLocation?) -> CLLocation? {
+        guard let location = location,
+              location.horizontalAccuracy >= 0,
+              location.horizontalAccuracy <= DistanceResumeGate.originAccuracy,
+              -location.timestamp.timeIntervalSinceNow <= originMaxAge else { return nil }
+        return location
     }
 
     private static func startHeartbeat() {
@@ -149,8 +189,16 @@ final class LocationPause {
             return
         }
         motionManager.startActivityUpdates(to: OperationQueue.main) { activity in
-            guard let activity = activity, activity.automotive, activity.confidence == .high else { return }
-            resume(reason: REASON_MOTION)
+            guard let activity = activity, SharedPrefsUtil.isPaused() else { return }
+            let moving = motionGate.observe(
+                automotive: activity.automotive,
+                stationary: activity.stationary,
+                highConfidence: activity.confidence == .high,
+                startDate: activity.startDate,
+                // No start saved (an older pause): only what starts from now
+                pausedAt: SharedPrefsUtil.pausedAt() ?? Date()
+            )
+            if moving { resume(reason: REASON_MOTION) }
         }
     }
 
