@@ -18,6 +18,14 @@ internal object SharedPrefsUtil {
     private const val KEY_CANCEL_TRACKING_ACTION_ENABLED = "background.location.tracker.manager.ENABLE_CANCEL_TRACKING_ACTION"
     private const val KEY_TRACKING_ACTIVE = "background.location.tracker.manager.TRACKING_ACTIVE"
 
+    private const val KEY_PAUSED = "background.location.tracker.manager.PAUSED"
+    private const val KEY_PAUSE_HEARTBEAT_INTERVAL = "background.location.tracker.manager.PAUSE_HEARTBEAT_INTERVAL"
+    private const val KEY_PAUSED_NOTIFICATION_TITLE = "background.location.tracker.manager.PAUSED_NOTIFICATION_TITLE"
+    private const val KEY_PAUSED_NOTIFICATION_BODY = "background.location.tracker.manager.PAUSED_NOTIFICATION_BODY"
+    private const val KEY_PAUSED_NOTIFICATION_ACTION = "background.location.tracker.manager.PAUSED_NOTIFICATION_ACTION"
+
+    private const val DEFAULT_PAUSE_HEARTBEAT_INTERVAL = 10 * 60 * 1000L
+
     private fun Context.prefs() = getSharedPreferences(SHARED_PREFS_FILE_NAME, Context.MODE_PRIVATE)
 
     fun saveCallbackDispatcherHandleKey(ctx: Context, callbackHandle: Long) {
@@ -97,4 +105,43 @@ internal object SharedPrefsUtil {
     }
 
     fun isTrackingActive(ctx: Context): Boolean = ctx.prefs().getBoolean(KEY_TRACKING_ACTIVE, false)
+
+    // Location pause: see LocationPause
+
+    fun savePaused(ctx: Context, paused: Boolean) {
+        ctx.prefs()
+            .edit()
+            .putBoolean(KEY_PAUSED, paused)
+            .apply()
+    }
+
+    fun isPaused(ctx: Context): Boolean = ctx.prefs().getBoolean(KEY_PAUSED, false)
+
+    fun savePauseHeartbeatInterval(ctx: Context, interval: Long) {
+        ctx.prefs()
+            .edit()
+            .putLong(KEY_PAUSE_HEARTBEAT_INTERVAL, interval)
+            .apply()
+    }
+
+    fun pauseHeartbeatInterval(ctx: Context): Long =
+        ctx.prefs().getLong(KEY_PAUSE_HEARTBEAT_INTERVAL, DEFAULT_PAUSE_HEARTBEAT_INTERVAL)
+
+    /** Only the texts given are saved: null keeps the one saved before */
+    fun savePausedNotificationTexts(ctx: Context, title: String?, body: String?, continueAction: String?) {
+        val editor = ctx.prefs().edit()
+        title?.let { editor.putString(KEY_PAUSED_NOTIFICATION_TITLE, it) }
+        body?.let { editor.putString(KEY_PAUSED_NOTIFICATION_BODY, it) }
+        continueAction?.let { editor.putString(KEY_PAUSED_NOTIFICATION_ACTION, it) }
+        editor.apply()
+    }
+
+    fun getPausedNotificationTitle(ctx: Context): String =
+        ctx.prefs().getString(KEY_PAUSED_NOTIFICATION_TITLE, "Location sharing paused")!!
+
+    fun getPausedNotificationBody(ctx: Context): String =
+        ctx.prefs().getString(KEY_PAUSED_NOTIFICATION_BODY, "Open the app when you continue.")!!
+
+    fun getPausedNotificationAction(ctx: Context): String =
+        ctx.prefs().getString(KEY_PAUSED_NOTIFICATION_ACTION, "Continue drive")!!
 }

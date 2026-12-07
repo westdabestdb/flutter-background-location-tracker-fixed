@@ -27,6 +27,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 
 private const val WAKELOCK_TIMEOUT = 10 * 60 * 1000L // 10 minutes
+private const val HEARTBEAT_WAKELOCK_TIMEOUT = 60 * 1000L // 1 minute
 
 /**
  * Service for location updates in foreground and background.
@@ -85,6 +86,18 @@ internal class LocationUpdatesService : Service() {
             stopTracking()
             stopSelf()
             return START_NOT_STICKY
+        }
+
+        // Location pause (see LocationPause)
+        when (intent?.action) {
+            LocationPause.ACTION_PAUSE -> pauseLocationUpdates()
+            LocationPause.ACTION_RESUME -> resumeLocationUpdates(
+                intent.getStringExtra(LocationPause.EXTRA_REASON) ?: LocationPause.REASON_APP
+            )
+            LocationPause.ACTION_HEARTBEAT -> onPauseHeartbeat()
+            LocationPause.ACTION_MOTION -> if (LocationPause.isMovingAgain(intent)) {
+                resumeLocationUpdates(LocationPause.REASON_MOTION)
+            }
         }
 
         // Service restarted by system or started explicitly
@@ -262,6 +275,13 @@ internal class LocationUpdatesService : Service() {
             return foregroundResult
         }
         
+        // A pause outlives a restart of the service: come back paused, without location requests
+        if (SharedPrefsUtil.isPaused(this)) {
+            Logger.debug(TAG, "Location sharing is paused, not requesting location updates")
+            enterPausedMode()
+            return Result.Success(Unit)
+        }
+
         // STEP 6: Acquire wake lock
         acquireWakeLock()
         
@@ -344,6 +364,9 @@ internal class LocationUpdatesService : Service() {
         
         // Update state
         TrackingStateManager.setState(TrackingStateManager.TrackingState.Stopping, this)
+
+        // A pause ends with the tracking
+        LocationPause.clear(this)
         
         // Release wake lock
         releaseWakeLock()
@@ -370,6 +393,82 @@ internal class LocationUpdatesService : Service() {
         
         // Stop self
         stopSelf()
+    }
+
+    // ==================== LOCATION PAUSE ====================
+
+    /**
+     * Stop location requests and keep the foreground service: its notification says sharing
+     * is paused, a heartbeat alarm and activity recognition are set (see LocationPause)
+     */
+    private fun pauseLocationUpdates() {
+        if (!TrackingStateManager.isTracking()) {
+            Logger.debug(TAG, "Pause asked while not tracking, ignored")
+            SharedPrefsUtil.savePaused(this, false)
+            return
+        }
+
+        Logger.debug(TAG, "=== Pausing location updates ===")
+        SharedPrefsUtil.savePaused(this, true)
+        removeLocationRequest()
+        releaseWakeLock()
+        enterPausedMode()
+    }
+
+    private fun enterPausedMode() {
+        NotificationUtil.showNotification(this, location)
+        LocationPause.scheduleHeartbeat(this)
+        LocationPause.startMotionUpdates(this)
+    }
+
+    /**
+     * Request location updates again. A resume the app did not ask for itself is reported
+     * to it, so it can tell the server.
+     */
+    private fun resumeLocationUpdates(reason: String) {
+        if (!SharedPrefsUtil.isPaused(this)) {
+            Logger.debug(TAG, "Resume ($reason) while not paused, ignored")
+            return
+        }
+
+        Logger.debug(TAG, "=== Resuming location updates ($reason) ===")
+        LocationPause.clear(this)
+        NotificationUtil.showNotification(this, location)
+
+        if (TrackingStateManager.isTracking()) {
+            acquireWakeLock()
+            createLocationRequest()
+            if (requestLocationUpdatesInternal() is Result.Success) {
+                hasActiveLocationRequest = true
+            }
+        }
+
+        if (reason != LocationPause.REASON_APP) {
+            FlutterBackgroundManager.sendEvent(applicationContext, "onResumed", mapOf("reason" to reason))
+        }
+    }
+
+    /** The heartbeat alarm: tell the app, and set the next one */
+    private fun onPauseHeartbeat() {
+        if (!SharedPrefsUtil.isPaused(this)) return
+
+        // Long enough for the app to send its signal
+        if (wakeLock?.isHeld != true) {
+            wakeLock?.acquire(HEARTBEAT_WAKELOCK_TIMEOUT)
+        }
+        FlutterBackgroundManager.sendEvent(applicationContext, "onHeartbeat")
+        LocationPause.scheduleHeartbeat(this)
+    }
+
+    private fun removeLocationRequest() {
+        val callback = locationCallback ?: return
+        try {
+            fusedLocationClient?.removeLocationUpdates(callback)
+            hasActiveLocationRequest = false
+            Logger.debug(TAG, "Location updates removed for the pause")
+        } catch (e: Exception) {
+            Logger.error(TAG, "Exception removing updates for the pause: ${e.message}")
+        }
     }
 
     // ==================== PERMISSION MONITORING ====================
@@ -447,6 +546,12 @@ internal class LocationUpdatesService : Service() {
      * Handle new location update
      */
     private fun onNewLocation(newLocation: Location) {
+        // Nothing reaches the app while location sharing is paused
+        if (SharedPrefsUtil.isPaused(this)) {
+            Logger.debug(TAG, "Location sharing is paused, dropping a fix")
+            return
+        }
+
         Logger.debug(TAG, "New location: ${newLocation.latitude}, ${newLocation.longitude}")
         location = newLocation
         

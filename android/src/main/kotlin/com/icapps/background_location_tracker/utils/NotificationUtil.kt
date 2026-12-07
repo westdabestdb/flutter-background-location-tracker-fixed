@@ -63,13 +63,21 @@ internal object NotificationUtil {
             PendingIntent.getActivity(context, 0, context.packageManager.getLaunchIntentForPackage(context.packageName), 0)
         }
 
-        val title = if (SharedPrefsUtil.isNotificationLocationUpdatesEnabled(context)) {
+        // While location sharing is paused the same notification says so, with the action
+        // that resumes it (see LocationPause)
+        val paused = SharedPrefsUtil.isPaused(context)
+
+        val title = if (paused) {
+            SharedPrefsUtil.getPausedNotificationTitle(context)
+        } else if (SharedPrefsUtil.isNotificationLocationUpdatesEnabled(context)) {
             String.format("Location Update: %s", DateFormat.getDateTimeInstance().format(Date()))
         } else {
             context.getAppName()
         }
 
-        val text = if (SharedPrefsUtil.isNotificationLocationUpdatesEnabled(context)) {
+        val text = if (paused) {
+            SharedPrefsUtil.getPausedNotificationBody(context)
+        } else if (SharedPrefsUtil.isNotificationLocationUpdatesEnabled(context)) {
             if (location == null) "Unknown location" else "(" + location.latitude + ", " + location.longitude + ")"
         } else {
             SharedPrefsUtil.getNotificationBody(context)
@@ -80,7 +88,9 @@ internal object NotificationUtil {
                 .setContentText(text)
                 .setContentIntent(clickPendingIntent)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        if (SharedPrefsUtil.isCancelTrackingActionEnabled(context)) {
+        if (paused) {
+            builder.addAction(0, SharedPrefsUtil.getPausedNotificationAction(context), LocationPause.continueActionIntent(context))
+        } else if (SharedPrefsUtil.isCancelTrackingActionEnabled(context)) {
             builder.addAction(0, SharedPrefsUtil.getCancelTrackingActionText(context), cancelTrackingIntent)
         }
         val savedIconName = SharedPrefsUtil.getNotificationIcon(context);

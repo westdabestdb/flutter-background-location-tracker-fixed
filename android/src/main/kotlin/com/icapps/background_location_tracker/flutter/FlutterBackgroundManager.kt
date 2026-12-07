@@ -24,6 +24,9 @@ internal object FlutterBackgroundManager {
     private var pendingLocation: Location? = null
     private var isSettingUp = false
 
+    /** Location pause events sent before the Dart side was ready, in order */
+    private val pendingEvents = mutableListOf<Pair<String, Map<String, Any>>>()
+
     private fun getInitializedFlutterEngine(ctx: Context): FlutterEngine {
         Logger.debug("BackgroundManager", "Getting Flutter engine")
         return BackgroundLocationTrackerPlugin.getFlutterEngine(ctx)
@@ -70,6 +73,7 @@ internal object FlutterBackgroundManager {
                             sendLocationToChannel(ctx, location)
                             pendingLocation = null
                         }
+                        flushPendingEvents()
                     }
                     else -> {
                         result.notImplemented()
@@ -87,6 +91,7 @@ internal object FlutterBackgroundManager {
                 sendLocationToChannel(ctx, location)
                 pendingLocation = null
             }
+            flushPendingEvents()
             
             return
         }
@@ -106,6 +111,7 @@ internal object FlutterBackgroundManager {
                         sendLocationToChannel(ctx, location)
                         pendingLocation = null
                     }
+                    flushPendingEvents()
                 }
                 else -> {
                     result.notImplemented()
@@ -168,6 +174,38 @@ internal object FlutterBackgroundManager {
         }
     }
     
+    /**
+     * Send a location pause event to the Dart side: the heartbeat while paused ("onHeartbeat"),
+     * or a resume the service did on its own ("onResumed" with the reason). Queued and sent
+     * once the Dart side is ready when it is not yet.
+     */
+    fun sendEvent(ctx: Context, method: String, data: Map<String, Any> = emptyMap()) {
+        val channel = backgroundChannel
+        if (isInitialized && channel != null) {
+            invokeEvent(channel, method, data)
+            return
+        }
+        Logger.debug("BackgroundManager", "Dart side not ready, queueing $method")
+        pendingEvents.add(method to data)
+        setupBackgroundChannelIfNeeded(ctx)
+    }
+
+    private fun flushPendingEvents() {
+        val channel = backgroundChannel ?: return
+        val events = pendingEvents.toList()
+        pendingEvents.clear()
+        events.forEach { (method, data) -> invokeEvent(channel, method, data) }
+    }
+
+    private fun invokeEvent(channel: MethodChannel, method: String, data: Map<String, Any>) {
+        try {
+            channel.invokeMethod(method, data)
+            Logger.debug("BackgroundManager", "Sent $method")
+        } catch (e: Exception) {
+            Logger.error("BackgroundManager", "Failed to send $method: ${e.message}")
+        }
+    }
+
     fun cleanup() {
         Logger.debug("BackgroundManager", "Cleaning up background resources")
         isInitialized = false
@@ -175,6 +213,7 @@ internal object FlutterBackgroundManager {
         backgroundChannel?.setMethodCallHandler(null)
         backgroundChannel = null
         pendingLocation = null
+        pendingEvents.clear()
         
         // Instead of destroying the engine completely, just mark it as not initialized
         // This allows for reuse without the "DartExecutor already running" error

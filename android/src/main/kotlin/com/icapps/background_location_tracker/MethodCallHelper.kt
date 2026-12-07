@@ -30,6 +30,9 @@ internal class MethodCallHelper(private val ctx: Context) :
         "startTracking" -> startTracking(ctx, call, result)
         "stopTracking" -> stopTracking(ctx, call, result)
         "getHealthCheck" -> getHealthCheck(ctx, result)
+        "pause" -> pause(ctx, call, result)
+        "resume" -> resume(ctx, result)
+        "isPaused" -> result.success(SharedPrefsUtil.isPaused(ctx))
         else -> result.error("404", "${call.method} is not supported", null)
     }
 
@@ -73,6 +76,9 @@ internal class MethodCallHelper(private val ctx: Context) :
         val enableCancelTrackingAction = call.argument<Boolean>(enableCancelTrackingActionKey)!!
         val trackingInterval = getLongArgumentByKey(call, trackingIntervalKey)!!
         val distanceFilter = (call.argument<Double>(distanceFilterKey) ?: 0.0).toFloat()
+        val pausedNotificationTitle = call.argument<String>("paused_notification_title")
+        val pausedNotificationBody = call.argument<String>("paused_notification_body")
+        val pausedNotificationAction = call.argument<String>("paused_notification_continue_action")
         
         // Save configuration
         SharedPrefsUtil.saveLoggingEnabled(ctx, loggingEnabled)
@@ -86,6 +92,12 @@ internal class MethodCallHelper(private val ctx: Context) :
             cancelTrackingActionText, 
             enableNotificationLocationUpdates, 
             enableCancelTrackingAction
+        )
+        SharedPrefsUtil.savePausedNotificationTexts(
+            ctx,
+            pausedNotificationTitle,
+            pausedNotificationBody,
+            pausedNotificationAction
         )
         
         // Enable logging
@@ -199,6 +211,9 @@ internal class MethodCallHelper(private val ctx: Context) :
         
         // Update state to Stopping
         TrackingStateManager.setState(TrackingStateManager.TrackingState.Stopping, ctx)
+
+        // A pause ends with the tracking, also when the service is not bound here
+        LocationPause.clear(ctx)
         
         // Stop tracking through service
         serviceConnection.service?.stopTracking()
@@ -208,6 +223,56 @@ internal class MethodCallHelper(private val ctx: Context) :
         
         Logger.debug(TAG, "Stop tracking request sent")
         result.success(true)
+    }
+
+    // ==================== LOCATION PAUSE ====================
+
+    /**
+     * Pause location sharing. Sent to the service as an intent rather than through the
+     * binding: this is called from the background isolate too, where the binding may be gone.
+     */
+    private fun pause(ctx: Context, call: MethodCall, result: MethodChannel.Result) {
+        if (!TrackingStateManager.isTracking()) {
+            Logger.debug(TAG, "Pause asked while not tracking")
+            result.success(false)
+            return
+        }
+
+        call.argument<Number>("heartbeat_interval_msec")?.toLong()?.let {
+            SharedPrefsUtil.savePauseHeartbeatInterval(ctx, it)
+        }
+        SharedPrefsUtil.savePaused(ctx, true)
+
+        if (!sendToService(ctx, LocationPause.serviceIntent(ctx, LocationPause.ACTION_PAUSE))) {
+            SharedPrefsUtil.savePaused(ctx, false)
+            result.success(false)
+            return
+        }
+        result.success(true)
+    }
+
+    /** Resume location sharing; the app asked, so it is not told back */
+    private fun resume(ctx: Context, result: MethodChannel.Result) {
+        if (!SharedPrefsUtil.isPaused(ctx)) {
+            result.success(false)
+            return
+        }
+
+        val intent = LocationPause.serviceIntent(ctx, LocationPause.ACTION_RESUME)
+            .putExtra(LocationPause.EXTRA_REASON, LocationPause.REASON_APP)
+        if (!sendToService(ctx, intent)) {
+            // The service is gone: nothing requests locations, so end the pause here
+            LocationPause.clear(ctx)
+        }
+        result.success(true)
+    }
+
+    private fun sendToService(ctx: Context, intent: android.content.Intent): Boolean = try {
+        ctx.startService(intent)
+        true
+    } catch (e: Exception) {
+        Logger.error(TAG, "Could not reach the location service: ${e.message}")
+        false
     }
 
     // ==================== HEALTH CHECK ====================
