@@ -92,9 +92,7 @@ final class LocationPause {
 
     /// End the pause and what it set up (resume, stop tracking)
     static func clear() {
-        SharedPrefsUtil.savePaused(false)
-        SharedPrefsUtil.savePausedAt(nil)
-        SharedPrefsUtil.savePauseOrigin(nil)
+        SharedPrefsUtil.clearPause()
         stopHeartbeat()
         motionManager.stopActivityUpdates()
         motionGate.reset()

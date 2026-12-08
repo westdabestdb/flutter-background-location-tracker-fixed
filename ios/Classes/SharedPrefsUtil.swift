@@ -148,6 +148,13 @@ struct SharedPrefsUtil {
         return CLLocation(latitude: lat, longitude: lng)
     }
 
+    /// No pause: not paused, no start, no origin (LocationPause.clear)
+    static func clearPause() {
+        savePaused(false)
+        savePausedAt(nil)
+        savePauseOrigin(nil)
+    }
+
     /// Seconds
     static func savePauseHeartbeatInterval(_ interval: TimeInterval) {
         store(interval, key: SharedPrefsUtil.KEY_PAUSE_HEARTBEAT_INTERVAL)
@@ -178,8 +185,15 @@ struct SharedPrefsUtil {
 
     // MARK: - Helper methods
     
-    private static func store<T>(_ value: T, key: String) {
-        userDefaults.setValue(value, forKey: key)
+    /// Saves [value]; nil removes the key. A nil Optional handed to setValue became NSNull,
+    /// which UserDefaults refuses with an exception (it crashed at the first app start, from
+    /// LocationPause.clear()).
+    private static func store<T>(_ value: T?, key: String) {
+        if let value = value {
+            userDefaults.set(value, forKey: key)
+        } else {
+            userDefaults.removeObject(forKey: key)
+        }
         userDefaults.synchronize()
     }
     

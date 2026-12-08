@@ -79,5 +79,31 @@ check(!distance.observe(fix(60, north: 900, accuracy: 65), origin: nil)
       "distance: no origin, nothing to compare")
 check(!distance.observe(fix(60, north: 900, accuracy: -1), origin: origin), "distance: an invalid fix does not count")
 
+// MARK: Saved pause state: nil removes, never NSNull (crashed the first app start)
+let pausedAtKey = "background.location.tracker.manager.PAUSED_AT"
+let originLatKey = "background.location.tracker.manager.PAUSE_ORIGIN_LAT"
+let originLngKey = "background.location.tracker.manager.PAUSE_ORIGIN_LNG"
+let callbackKey = "background.location.tracker.manager.CALLBACK_DISPATCHER_HANDLE_KEY"
+let defaults = UserDefaults.standard
+for key in [pausedAtKey, originLatKey, originLngKey, "background.location.tracker.manager.PAUSED"] {
+    defaults.removeObject(forKey: key)
+}
+SharedPrefsUtil.clearPause()
+check(defaults.object(forKey: pausedAtKey) == nil && defaults.object(forKey: originLatKey) == nil,
+      "prefs: clearing with nothing saved does not throw and saves nothing")
+check(!SharedPrefsUtil.isPaused() && SharedPrefsUtil.pausedAt() == nil && SharedPrefsUtil.pauseOrigin() == nil,
+      "prefs: nothing paused after clearing")
+SharedPrefsUtil.savePaused(true)
+SharedPrefsUtil.savePausedAt(Date(timeIntervalSince1970: 10_000))
+SharedPrefsUtil.savePauseOrigin(fix(0))
+check(SharedPrefsUtil.isPaused() && SharedPrefsUtil.pausedAt() != nil && SharedPrefsUtil.pauseOrigin() != nil,
+      "prefs: a pause is saved")
+SharedPrefsUtil.clearPause()
+check(defaults.object(forKey: pausedAtKey) == nil && defaults.object(forKey: originLatKey) == nil
+      && defaults.object(forKey: originLngKey) == nil && !SharedPrefsUtil.isPaused(),
+      "prefs: clearing a pause removes its keys")
+SharedPrefsUtil.saveCallBackDispatcherHandleKey(callBackHandle: nil)
+check(defaults.object(forKey: callbackKey) == nil, "prefs: a nil callback handle removes the key")
+
 print(failures == 0 ? "ALL OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
