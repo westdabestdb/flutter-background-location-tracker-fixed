@@ -31,7 +31,8 @@ final class LocationPause {
     private static let categoryIdentifier = "com.icapps.background_location_tracker.location_paused"
     private static let continueActionIdentifier = "com.icapps.background_location_tracker.continue_drive"
 
-    private static let motionManager = CMMotionActivityManager()
+    /// Only while its activity updates run: none exists before (see MotionUse)
+    private static var motionManager: CMMotionActivityManager?
     private static var heartbeatTimer: Timer?
     private static var motionGate = MotionResumeGate()
     private static var distanceGate = DistanceResumeGate()
@@ -90,11 +91,13 @@ final class LocationPause {
         return true
     }
 
-    /// End the pause and what it set up (resume, stop tracking)
+    /// End the pause and what it set up (resume, stop tracking). Runs at every stop, also at
+    /// the first app start with nothing paused: it touches CoreMotion only to stop updates
+    /// that are running.
     static func clear() {
         SharedPrefsUtil.clearPause()
         stopHeartbeat()
-        motionManager.stopActivityUpdates()
+        stopMotionUpdates()
         motionGate.reset()
         distanceGate.reset()
         removeNotification()
@@ -175,18 +178,23 @@ final class LocationPause {
         heartbeatTimer = nil
     }
 
-    /// Only with Motion permission granted: asking here would prompt in the background
+    /// Only during a pause, and only with Motion permission granted (MotionUse): asking here
+    /// would prompt, in the background
     private static func startMotionUpdates() {
-        motionManager.stopActivityUpdates()
-        guard CMMotionActivityManager.isActivityAvailable() else {
-            CustomLogger.log(message: "Motion activity not available: only the notification and the app resume")
+        stopMotionUpdates()
+        let mayStart = MotionUse.mayStart(
+            paused: SharedPrefsUtil.isPaused(),
+            available: CMMotionActivityManager.isActivityAvailable(),
+            authorized: CMMotionActivityManager.authorizationStatus() == .authorized
+        )
+        guard mayStart else {
+            CustomLogger.log(message: "No motion updates (no permission or no activity data): only the coarse fixes, the notification and the app resume")
             return
         }
-        guard CMMotionActivityManager.authorizationStatus() == .authorized else {
-            CustomLogger.log(message: "No Motion permission: only the notification and the app resume")
-            return
-        }
-        motionManager.startActivityUpdates(to: OperationQueue.main) { activity in
+
+        let manager = CMMotionActivityManager()
+        motionManager = manager
+        manager.startActivityUpdates(to: OperationQueue.main) { activity in
             guard let activity = activity, SharedPrefsUtil.isPaused() else { return }
             let moving = motionGate.observe(
                 automotive: activity.automotive,
@@ -198,6 +206,12 @@ final class LocationPause {
             )
             if moving { resume(reason: REASON_MOTION) }
         }
+    }
+
+    /// Stops updates that run; nothing to touch otherwise
+    private static func stopMotionUpdates() {
+        motionManager?.stopActivityUpdates()
+        motionManager = nil
     }
 
     private static func showNotification() {

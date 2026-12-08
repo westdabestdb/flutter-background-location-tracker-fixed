@@ -105,5 +105,11 @@ check(defaults.object(forKey: pausedAtKey) == nil && defaults.object(forKey: ori
 SharedPrefsUtil.saveCallBackDispatcherHandleKey(callBackHandle: nil)
 check(defaults.object(forKey: callbackKey) == nil, "prefs: a nil callback handle removes the key")
 
+// MARK: MotionUse: CoreMotion only during a pause, available, and already allowed
+check(MotionUse.mayStart(paused: true, available: true, authorized: true), "motion use: a pause with permission")
+check(!MotionUse.mayStart(paused: false, available: true, authorized: true), "motion use: never outside a pause (app start, stop)")
+check(!MotionUse.mayStart(paused: true, available: true, authorized: false), "motion use: never before the driver allowed it (no prompt)")
+check(!MotionUse.mayStart(paused: true, available: false, authorized: true), "motion use: not without activity data")
+
 print(failures == 0 ? "ALL OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

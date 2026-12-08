@@ -62,3 +62,14 @@ struct DistanceResumeGate {
         inARow = 0
     }
 }
+
+/// When the pause may use CoreMotion at all. Asking for activity updates, or touching an
+/// activity manager, can show the Motion & Fitness prompt, and the app asks for that itself
+/// (after the location notice, or at drive start): so only while a pause is on, only where
+/// the phone has activity data, and only once the driver has allowed it. The availability
+/// and the permission are read with class methods that never prompt.
+enum MotionUse {
+    static func mayStart(paused: Bool, available: Bool, authorized: Bool) -> Bool {
+        return paused && available && authorized
+    }
+}
