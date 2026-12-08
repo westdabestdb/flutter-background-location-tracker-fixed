@@ -7,6 +7,7 @@
 - Resume on movement: Android on getting into a vehicle only; iOS on two automotive, not stationary, high-confidence activities that started after the pause, or two coarse fixes more than 500 m from where it began (compared on the phone, never sent).
 - Android: `stopTracking()` reaches the service by an intent, bound or not, and removes its notification. The pause heartbeat fires in a window before the interval, backed by an allow-while-idle alarm.
 - iOS: an app start or a start-tracking call during a pause keeps the tracking flags, so a resume always starts tracking again.
+- iOS: a nil saved value removes its key (a stop no longer crashes at the first app start), and CoreMotion is used only during a pause with Motion already allowed (no Motion & Fitness prompt at app start).
 
 ## 1.6.2
 
